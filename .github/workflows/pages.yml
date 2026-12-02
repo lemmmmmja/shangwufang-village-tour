@@ -51,3 +51,28 @@ jobs:
       - name: Publish website
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Confirm the live pilot entry and its scene
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import os, time
+          from urllib.request import urlopen
+          from urllib.parse import urljoin
+          root = os.environ['SITE_URL'].rstrip('/') + '/'
+          for path, marker in [('lighting-pilot/', 'id="scene"'),
+                               ('lighting-pilot/scene.html', '../lighting-pilot/engine.js'),
+                               ('lighting-pilot/engine.js', 'window.lightingPilot')]:
+              url = urljoin(root, path)
+              for attempt in range(8):
+                  try:
+                      with urlopen(url, timeout=12) as response:
+                          if marker in response.read().decode('utf-8'):
+                              print('Live:', url)
+                              break
+                  except OSError as exc:
+                      print(exc)
+                  time.sleep(4)
+              else:
+                  raise RuntimeError('Published resource unavailable: ' + url)
+          PY

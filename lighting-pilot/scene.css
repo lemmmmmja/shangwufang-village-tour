@@ -1,0 +1,33 @@
+:root, body, main#viewport {
+  background: #18212c;
+  color-scheme: dark;
+}
+
+body > header, body > nav, .view-tag, .load-badge, .compass, .bottom,
+#crosshair, #settings-panel, #about-panel, #diagnostics-panel, #toast {
+  display: none !important;
+}
+
+#viewport, #view { width: 100%; height: 100%; }
+#loading { background: #18212c; }
+#loading .village-poster { opacity: .12; filter: grayscale(1); }
+#loading .opening-status { display: none; }
+
+#touch-controls {
+  bottom: 12px;
+  right: 12px;
+  gap: 4px;
+  grid-template-columns: repeat(3, 40px);
+  grid-template-rows: repeat(2, 40px);
+}
+
+#touch-controls button {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 5px;
+  background: #17202be8;
+  border: 1px solid #a5b2bd70;
+  color: #f3eee3;
+}
+
+#touch-controls button:active, #touch-controls button.pressed { background: #695535; }

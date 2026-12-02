@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#12191d">
+  <meta name="description" content="在建德上吴方村古宅附近的三维实景中，比较不同灯具、色温与照射方向的夜间效果。">
+  <title>上吴方村 · 夜间照明试点</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="pilot.css">
+  <script src="pilot.js" defer></script>
+</head>
+<body>
+  <header class="page-head">
+    <div class="brand">
+      <div class="identity" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div><p class="location">浙江建德 · 上吴方村</p><h1>夜间照明试点</h1></div>
+    </div>
+    <a class="back-link" href="../">返回村庄导览</a>
+  </header>
+
+  <main class="workbench">
+    <section class="scene" aria-label="古宅街巷三维夜景">
+      <iframe id="scene" src="scene.html" title="交互式古宅街巷夜景" allow="fullscreen" allowfullscreen></iframe>
+      <div class="scene-loading" id="scene-loading">
+        <div class="loading-card"><span class="loader" aria-hidden="true"></span><p id="scene-status" role="status">正在加载街巷实景…</p><button type="button" id="retry" hidden>重新加载</button></div>
+      </div>
+      <div class="scene-top">
+        <div class="scene-place">古宅街巷</div>
+        <div class="view-picker" role="group" aria-label="观察视角">
+          <button type="button" data-view="street" aria-pressed="true">行人视角</button>
+          <button type="button" data-view="aerial" aria-pressed="false">俯瞰</button>
+        </div>
+      </div>
+      <div class="view-hint" id="view-hint"></div>
+    </section>
+
+    <aside class="panel" aria-label="灯光参数">
+      <div class="panel-intro"><h2>照明方案</h2><span id="active-count"></span></div>
+      <div class="select-wrap">
+        <select id="scenario" aria-label="选择照明方案">
+          <option value="base">三灯联动</option>
+          <option value="entrance">仅开入口灯</option>
+          <option value="corner">入口与巷口补光</option>
+          <option value="custom" hidden disabled>自定义方案</option>
+        </select>
+      </div>
+
+      <fieldset class="fixture-picker"><legend>选择灯具</legend>
+        <div class="lamp-options">
+          <label><input type="radio" name="fixture" value="0" checked><span class="lamp-option"><b>L1</b><span>入口壁灯</span><i aria-hidden="true"></i></span></label>
+          <label><input type="radio" name="fixture" value="1"><span class="lamp-option"><b>L2</b><span>台阶低灯</span><i aria-hidden="true"></i></span></label>
+          <label><input type="radio" name="fixture" value="2"><span class="lamp-option"><b>L3</b><span>巷口杆灯</span><i aria-hidden="true"></i></span></label>
+        </div>
+      </fieldset>
+
+      <section class="fixture" aria-labelledby="fixture-name">
+        <div class="fixture-head">
+          <div><p class="section-label">当前灯具</p><h2 id="fixture-name">古宅入口壁灯</h2></div>
+          <label class="power"><input id="power" type="checkbox" role="switch" checked aria-label="古宅入口壁灯电源"><span class="toggle" aria-hidden="true"></span><span id="power-label">开启</span></label>
+        </div>
+        <div class="range-row">
+          <div><label for="intensity">亮度</label><output for="intensity" id="intensity-value"></output></div>
+          <input type="range" id="intensity" min="0" max="100" step="1">
+        </div>
+        <div class="range-row">
+          <div><label for="kelvin">色温</label><output for="kelvin" id="kelvin-value"></output></div>
+          <input type="range" id="kelvin" min="2200" max="6500" step="100">
+          <div class="endpoints" aria-hidden="true"><span>暖</span><span>冷</span></div>
+        </div>
+        <div class="range-row">
+          <div><label for="angle">水平朝向</label><output for="angle" id="angle-value"></output></div>
+          <input type="range" id="angle" min="0" max="360" step="1">
+        </div>
+        <div class="range-row">
+          <div><label for="beam">光束角</label><output for="beam" id="beam-value"></output></div>
+          <input type="range" id="beam" min="20" max="100" step="1">
+          <div class="endpoints" aria-hidden="true"><span>窄</span><span>宽</span></div>
+        </div>
+      </section>
+      <div class="panel-foot"><button id="reset" type="button">恢复初始方案</button><p>灯位为试设。画面用于比较相对明暗，尚未按现场照度校准。</p></div>
+    </aside>
+  </main>
+</body>
+</html>

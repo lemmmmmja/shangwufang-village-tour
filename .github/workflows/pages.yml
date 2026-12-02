@@ -22,6 +22,17 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Verify and extract website
         run: python3 tools/assemble-site.py
+      - name: Check lighting controls and rendered street surfaces
+        timeout-minutes: 8
+        run: python3 tools/verify_lighting.py _site --screenshots "$RUNNER_TEMP/lighting-views"
+      - name: Keep lighting preview screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighting-views
+          path: ${{ runner.temp }}/lighting-views/*.png
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Upload website
         uses: actions/upload-pages-artifact@v4
         with:

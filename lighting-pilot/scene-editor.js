@@ -51,8 +51,10 @@
       const hit = surfaceHit(ray);
       if (!hit?.face) return null;
       const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-      if (Math.abs(normal.y) < .4) return null;
-      if (normal.y < 0) normal.negate();
+      // Double-sided survey triangles may have reversed winding. Orient the
+      // normal toward the ray's origin, then exclude walls and ceiling undersides.
+      if (normal.dot(ray.ray.direction) > 0) normal.negate();
+      if (normal.y < .4) return null;
       return {hit,normal};
     }
     function cancelPlacement(notify=false) {
@@ -101,6 +103,7 @@
         selection.quaternion.copy(camera.quaternion);
         // Keep the editing handle legible at a range of walk and local aerial scales.
         selection.scale.setScalar(T.MathUtils.clamp(camera.position.distanceTo(selection.position)*.042,.8,3.6));
+        selection.updateMatrixWorld();
       }
     }
     canvas.addEventListener('pointerdown',event=>{

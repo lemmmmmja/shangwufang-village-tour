@@ -241,7 +241,8 @@
   }
 
   function startPick(action,template) {
-    if (!model || (action==='move' && !currentSite())) return;
+    if (!model) { feedback('实景正在加载，完成后即可选点。'); return; }
+    if (action==='move' && !currentSite()) return;
     finishHeight(); cancelPlacement(true); setTab('edit');
     if (currentView==='village') changeView('aerial');
     const kind=template?.kind || (action==='add'?moduleSelect.value:currentSite().kind);

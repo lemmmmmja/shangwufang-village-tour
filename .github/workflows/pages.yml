@@ -22,8 +22,8 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Verify and extract website
         run: python3 tools/assemble-site.py
-      - name: Check the daytime entrance and village lighting
-        timeout-minutes: 12
+      - name: Check the daytime entrance, editable fixtures and zone dimming
+        timeout-minutes: 15
         run: python3 tools/verify_lighting.py _site --screenshots "$RUNNER_TEMP/lighting-views"
       - name: Keep lighting preview screenshots
         if: always()
@@ -63,10 +63,12 @@ jobs:
           for path, marker in [('', 'href="../night-lighting/"'),
                                ('viewer/', 'href="../night-lighting/"'),
                                ('lighting-pilot/', '0;url=../'),
-                               ('night-lighting/', 'id="scene"'),
-                               ('night-lighting/scene.html', '../night-lighting/engine.js'),
+                               ('night-lighting/', 'custom-modules.js'),
+                               ('night-lighting/scene.html', '../night-lighting/scene-editor.js'),
+                               ('night-lighting/lamp-types.js', 'VillageLampTypes'),
+                               ('night-lighting/zone-controls.js', 'VillageZoneControls'),
                                ('night-lighting/village-lights.js', 'VILLAGE_LIGHTING_ZONES'),
-                               ('night-lighting/engine.js', 'window.lightingPilot')]:
+                               ('night-lighting/engine.js', 'setLayout')]:
               url = urljoin(root, path)
               for attempt in range(8):
                   try:

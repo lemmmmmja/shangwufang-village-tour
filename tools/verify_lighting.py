@@ -5,6 +5,7 @@ import base64
 import contextlib
 import functools
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -71,6 +72,13 @@ class Driver:
     def screenshot(self, path):
         data = self.call("GET", self.session + "/screenshot")
         path.write_bytes(base64.b64decode(data))
+
+    def click_viewport(self, x, y):
+        self.call("POST", self.session + "/actions", {"actions":[{
+            "type":"pointer", "id":"survey-mouse", "parameters":{"pointerType":"mouse"},
+            "actions":[{"type":"pointerMove","duration":0,"origin":"viewport","x":x,"y":y},
+                       {"type":"pointerDown","button":0}, {"type":"pointerUp","button":0}]
+        }]})
 
 
 SCENE = """
@@ -231,6 +239,214 @@ def zone_lamps(driver):
     """)
 
 
+def click_control(driver, name):
+    driver.run("const e=document.getElementById(arguments[0]); if(!e || e.disabled) "
+               "throw new Error('Control unavailable: '+arguments[0]); e.click();", name)
+
+
+def set_control(driver, name, value):
+    driver.run("""
+        const e=document.getElementById(arguments[0]);
+        if(!e || e.disabled) throw new Error('Control unavailable: '+arguments[0]);
+        e.value=arguments[1];
+        if(String(e.value)!==String(arguments[1]) && Number(e.value)!==Number(arguments[1]))
+            throw new Error('Control rejected value: '+arguments[0]+' = '+arguments[1]);
+        e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}));
+    """,name,value)
+
+
+def get_layout(driver, zone):
+    return driver.run(SCENE + "return p.getLayout(arguments[0]);", zone)
+
+
+def zone_spots(driver):
+    return driver.run(SCENE + """return v.scene.children.filter(s=>s.isSpotLight && s.visible && s.intensity>0)
+        .map(s=>s.intensity).sort((a,b)=>a-b)""")
+
+
+def verify_zone_controls(driver, external):
+    # Compare real light intensities to measured baselines at fixed settings and camera.
+    def matches(baseline, fraction):
+        current = zone_spots(driver)
+        return (len(current)==len(baseline) and all(math.isclose(b*fraction,c,rel_tol=.025,abs_tol=.05)
+                for b,c in zip(baseline,current)))
+
+    select_zone(driver,external)
+    external_baseline = await_result(lambda:zone_spots(driver),12,"external region baseline")
+    select_zone(driver,"historic-house")
+    historic_baseline = await_result(lambda:zone_spots(driver),12,"historic region baseline")
+    if len(historic_baseline)<2:
+        raise RuntimeError("Zone test needs at least two active lights")
+    click_control(driver,"tab-dynamics")
+    set_control(driver,"night-time",0)
+    set_control(driver,"zone-level",60)
+    set_control(driver,"zone-profile","lane")
+    await_result(lambda:matches(historic_baseline,.60),12,"whole zone at 18:00")
+    set_control(driver,"night-time",360)
+    await_result(lambda:matches(historic_baseline,.33),12,"relative zone levels at midnight")
+    select_zone(driver,external)
+    await_result(lambda:matches(external_baseline,1),12,"independent external region")
+    select_zone(driver,"historic-house")
+    click_control(driver,"tab-dynamics")
+    set_control(driver,"zone-profile","custom")
+    driver.run("""
+        const field=document.querySelectorAll('#zone-dynamics .dynamics-custom input')[2];
+        field.value='30';
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        field.dispatchEvent(new Event('change',{bubbles:true}));
+    """)
+    await_result(lambda:matches(historic_baseline,.18),12,"custom midnight dimming curve")
+    set_control(driver,"zone-profile","lane")
+    click_control(driver,"time-play")
+    await_result(lambda:driver.run("return +document.getElementById('night-time').value>360;"),12,"clock playback")
+    click_control(driver,"time-play")
+    minute=driver.run("return +document.getElementById('night-time').value")
+    time.sleep(.35)
+    if driver.run("return +document.getElementById('night-time').value")!=minute:
+        raise RuntimeError("Clock continued advancing after pause")
+    set_control(driver,"night-time",360)
+    print("scheduled intensities",historic_baseline,"midnight",zone_spots(driver),flush=True)
+    click_control(driver,"tab-edit")
+
+
+PICK_SCREEN = SCENE + """
+const other=arguments[0], el=w.document.getElementById('view');
+const rect=el.getBoundingClientRect(), outer=frame.getBoundingClientRect();
+const cast=new w.THREE.Raycaster(), vector=new w.THREE.Vector2();
+const survey=w.VILLAGE_LIGHTING_ZONES.find(z=>z.id==='historic-house');
+const ground=survey.fixtures.map(l=>l.aim);
+const meshes=v.streaming.visibleMeshes();
+if(!meshes.length) return null;
+const preview=v.streaming.preview?.mesh;
+if(preview?.visible) meshes.push(preview);
+v.camera.updateMatrixWorld(true);
+const candidates=[];
+for(const point of ground) {
+    const projected=v.streaming.point(point).project(v.camera);
+    for(const dx of [0,-.13,.13,-.25,.25])
+        for(const dy of [0,-.14,.14]) candidates.push([projected.x+dx,projected.y+dy]);
+}
+for(const y of [-.35,-.12,-.62,.18]) for(const x of [0,-.25,.25,-.52,.52]) candidates.push([x,y]);
+for(const [x,y] of candidates){
+    if(Math.abs(x)>.85 || Math.abs(y)>.78)continue;
+    const fx=rect.left+(x+1)*rect.width/2, fy=rect.top+(1-y)*rect.height/2;
+    const px=Math.round(outer.left+fx), py=Math.round(outer.top+fy);
+    if(document.elementFromPoint(px,py)!==frame || w.document.elementFromPoint(fx,fy)!==el) continue;
+    cast.setFromCamera(vector.set((px-outer.left-rect.left)*2/rect.width-1,
+        1-(py-outer.top-rect.top)*2/rect.height),v.camera);
+    const hit=cast.intersectObjects(meshes,false)[0];
+    if(!hit?.face || hit.object===preview)continue;
+    const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    if(Math.abs(normal.y)<.7) continue;
+    const source=v.streaming.source(hit.point);
+    const near=ground.some(a=>Math.hypot(a[0]-source[0],a[1]-source[1])<14 && Math.abs(a[2]-source[2])<1.7);
+    if(!near || other && Math.hypot(source[0]-other[0],source[1]-other[1])<1.9) continue;
+    return {x:px,y:py,source};
+}
+return null;
+"""
+
+
+def pick_surface(driver, other=None):
+    driver.run("""window.lastSurveyPick=null;window.addEventListener('lighting-surface-picked',
+        e=>{window.lastSurveyPick=e.detail;},{once:true});""")
+    sample=await_result(lambda:driver.run(PICK_SCREEN,other),35,"clickable real street surface")
+    driver.click_viewport(sample["x"],sample["y"])
+    hit=await_result(lambda:driver.run("return window.lastSurveyPick;"),12,"actual pointer picking the survey mesh")
+    if hit["zoneId"]!="historic-house" or math.dist(hit["point"],sample["source"])>.6:
+        raise RuntimeError("Picked point did not match independently raycast surface: "+str((hit,sample)))
+    return hit["point"]
+
+
+def fixture_parts(driver, lamp_id):
+    return driver.run(SCENE + """
+        const parts=[];
+        v.scene.getObjectByName('pilot-fixtures').traverse(o=>{
+            for(const entry of o.userData.fixtureParts || []) {
+                if(entry.lamp?.site?.id===arguments[0] || entry.lamp?.id===arguments[0]) parts.push(entry.part);
+            }
+        });
+        return [...new Set(parts)].sort();
+    """,lamp_id)
+
+
+def verify_editor(driver, external, results_dir):
+    verify_zone_controls(driver,external)
+    click_view(driver,"street")
+    zone="historic-house"
+    baseline=get_layout(driver,zone)
+    ids={item["id"] for item in baseline}
+    levels=driver.run("return window.VILLAGE_LIGHTING_ZONES.find(z=>z.id==='southeast-fields').fixtures.map(l=>l.kind)")
+    if not levels or any(kind!="field" for kind in levels):
+        raise RuntimeError("The field-edge defaults should be tall field lamps: "+str(levels))
+    set_control(driver,"add-module","pendant")
+    click_control(driver,"add-fixture")
+    one=pick_surface(driver)
+    added=await_result(lambda:next((l for l in get_layout(driver,zone) if l["id"] not in ids),None),12,"new hanging lamp")
+    lamp_id=added["id"]
+    if added["kind"]!="pendant" or math.dist(added["ground"],one)>.1:
+        raise RuntimeError("New pendant ground anchor differs from the clicked surface")
+    pendant_parts=fixture_parts(driver,lamp_id)
+    if "cable" not in pendant_parts:
+        raise RuntimeError("Suspended fixture has no cable geometry: "+str(pendant_parts))
+
+    click_control(driver,"move-fixture")
+    two=pick_surface(driver,one)
+    def item():
+        return next((l for l in get_layout(driver,zone) if l["id"]==lamp_id),None)
+    await_result(lambda:(s:=item()) and math.dist(s["ground"],two)<.12,12,"fixture moved onto second surface")
+    set_control(driver,"fixture-kind","field")
+    set_control(driver,"fixture-height",6.5)
+    def changed_fixture():
+        site=item()
+        if site and site["kind"]=="field" and abs(site["height"]-6.5)<.02:
+            return site
+        return None
+    changed=await_result(changed_fixture,12,"different fixture body and mounting height")
+    field_parts=fixture_parts(driver,lamp_id)
+    if "cable" in field_parts or pendant_parts==field_parts or abs(changed["mount"][2]-two[2]-6.5)>.1:
+        raise RuntimeError("Changing to a field pole did not update its geometry/height: "+str(field_parts))
+    set_control(driver,"kelvin",4000)
+
+    driver.run("const el=document.getElementById('module-label');el.closest('details').open=true;")
+    set_control(driver,"module-label","田边六米半")
+    click_control(driver,"module-save")
+    await_result(lambda:driver.run("return [...document.getElementById('module-select').options].some(o=>o.textContent.includes('田边六米半'))"),8,"saved lamp module")
+    click_control(driver,"module-place")
+    three=pick_surface(driver,two)
+    duplicates=await_result(lambda:[s for s in get_layout(driver,zone) if s["id"] not in ids|{lamp_id}],12,"second independent module instance")
+    copy=duplicates[0]
+    if copy["kind"]!="field" or abs(copy["height"]-6.5)>.02 or math.dist(copy["ground"],three)>.12:
+        raise RuntimeError("Reusable template instance differs in type, height or surface")
+    if driver.run("return +document.getElementById('kelvin').value")!=4000:
+        raise RuntimeError("Reusable lamp lost its saved light settings")
+    set_control(driver,"kelvin",5600)
+    index=[s["id"] for s in get_layout(driver,zone)]
+    driver.run("document.querySelectorAll('[name=fixture]')[arguments[0]].click()",index.index(lamp_id))
+    if driver.run("return +document.getElementById('kelvin').value")!=4000:
+        raise RuntimeError("Changing the copied lamp altered its source")
+    driver.run("document.querySelectorAll('[name=fixture]')[arguments[0]].click()",index.index(copy["id"]))
+    click_control(driver,"delete-fixture")
+    await_result(lambda:all(s["id"]!=copy["id"] for s in get_layout(driver,zone)),10,"delete fixture")
+    click_control(driver,"undo-edit")
+    await_result(lambda:any(s["id"]==copy["id"] for s in get_layout(driver,zone)),10,"undo fixture deletion")
+    capture(driver,results_dir,"layout-editor")
+
+    driver.open(driver.run("return location.href"))
+    await_result(lambda:driver.run(SCENE+"return p?.ready && document.getElementById('scene-loading').hidden"),100,"restored lighting editor")
+    select_zone(driver,zone)
+    recovered=item()
+    settings=driver.run("""
+        return [Number(document.getElementById('zone-level').value),document.getElementById('zone-profile').value,
+                Number(document.getElementById('night-time').value),document.getElementById('time-play').getAttribute('aria-pressed')];
+    """)
+    if (not recovered or recovered["kind"]!="field" or math.dist(recovered["ground"],two)>.05
+            or len(get_layout(driver,zone))!=len(baseline)+2 or settings!=[60,"lane",360,"false"]):
+        raise RuntimeError("Saved layout or zone clock failed to restore: "+str((recovered,settings)))
+    print("layout editing",{"original":len(baseline),"restored":len(get_layout(driver,zone)),
+                            "moveMetres":round(math.dist(one,two),2),"fixtureParts":field_parts},flush=True)
+
+
 def verify(driver, url, results_dir):
     # Entry pages must keep the original daytime viewer independent of the night module.
     driver.open(url)
@@ -326,6 +542,7 @@ def verify(driver, url, results_dir):
     driver.run("document.getElementById('reset').click()")
     if driver.run("return +document.getElementById('intensity').value")!=zone_default(driver,"historic-house"):
         raise RuntimeError("Default zone restoration failed")
+    verify_editor(driver,external,results_dir)
     driver.call("POST",driver.session+"/window/rect",{"width":420,"height":800})
     await_result(lambda:driver.run("return innerWidth <= 600"),8,"narrow viewport")
     mobile=driver.run("""

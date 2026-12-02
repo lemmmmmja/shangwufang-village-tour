@@ -17,7 +17,9 @@ def add_night_lighting(destination, archive_bytes):
     source = ROOT / 'lighting-pilot'
     night = destination / 'night-lighting'
     shutil.copytree(source, night)
-    for file in ['index.html', 'pilot.css', 'pilot.js', 'engine.js', 'scene.css', 'village-lights.js']:
+    for file in ['index.html', 'pilot.css', 'pilot.js', 'engine.js', 'scene.css',
+                 'lamp-types.js', 'village-lights.js', 'scene-editor.js', 'zone-controls.js',
+                 'custom-modules.js', 'custom-modules.css']:
         if not (night / file).is_file():
             raise ValueError('Missing night lighting asset: ' + file)
 
@@ -26,9 +28,10 @@ def add_night_lighting(destination, archive_bytes):
     if '<base href="viewer/">' not in original or '</body>' not in original:
         raise ValueError('Unexpected village viewer entry point')
     scene = original.replace('<base href="viewer/">', '<base href="../viewer/">', 1)
-    scene = scene.replace('</head>', '<link rel="stylesheet" href="../night-lighting/scene.css?v=village1"></head>', 1)
-    scene = scene.replace('</body>', '<script src="../night-lighting/village-lights.js?v=village1"></script>'
-                          '<script src="../night-lighting/engine.js?v=village1"></script></body>', 1)
+    scene = scene.replace('</head>', '<link rel="stylesheet" href="../night-lighting/scene.css?v=editor2"></head>', 1)
+    scene_scripts = ['lamp-types.js', 'village-lights.js', 'scene-editor.js', 'engine.js']
+    scripts = ''.join(f'<script src="../night-lighting/{name}?v=editor2"></script>' for name in scene_scripts)
+    scene = scene.replace('</body>', scripts + '</body>', 1)
     (night / 'scene.html').write_text(scene, encoding='utf-8')
 
     # The address shared in the first trial now opens the daytime village.

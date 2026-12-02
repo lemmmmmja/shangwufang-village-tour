@@ -17,10 +17,20 @@
   const fixtures = [];
   const byZone = new Map();
   const spots = [];
+  const levels = new Map();
+  const zoneById = new Map(zones.map(zone=>[zone.id,zone]));
+  let selectedId = null;
+  let shadowed = new Set();
+  const uniforms = {
+    villageIndices:{value:null}, villageParams:{value:null},
+    villageOrigin:{value:null}, villageMin:{value:null}, villageSpan:{value:null},
+    villageGrid:{value:new T.Vector2()}, villageIndexSize:{value:new T.Vector2()},
+    villageParamSize:{value:new T.Vector2()}
+  };
   const fixtureMeshes = new T.Group();
   fixtureMeshes.name = 'pilot-fixtures';
   let selected = zones[0], view = 'village', master = 100, powered = true;
-  let atlas, models, markers, villageBounds, overviewPose;
+  let atlas, models, markers, editor, overviewPose;
 
   function bounded(number, fallback, low, high) {
     return Number.isFinite(number) ? clamp(number,low,high) : fallback;
@@ -34,23 +44,46 @@
     return color.multiplyScalar(1 / (.2126 * color.r + .7152 * color.g + .0722 * color.b));
   }
 
-  function readSurvey() {
-    for (const zone of zones) {
-      const list = zone.fixtures.map(site => {
-        const position = streaming.point(site.mount);
-        const axis = streaming.point(site.aim).sub(position).normalize();
-        const lamp = {
-          id:fixtures.length, zone, site, position,
-          tilt:Math.acos(clamp(-axis.y,-1,1)),
-          defaultHeading:(T.MathUtils.radToDeg(Math.atan2(axis.x,-axis.z))+360)%360,
-          settings:{...site.defaults}
-        };
+  function configureLamp(lamp,site) {
+    lamp.site = site;
+    lamp.position = streaming.point(site.mount);
+    const axis = streaming.point(site.aim).sub(lamp.position).normalize();
+    lamp.tilt = Math.acos(clamp(-axis.y,-1,1));
+    lamp.defaultHeading = (T.MathUtils.radToDeg(Math.atan2(axis.x,-axis.z))+360)%360;
+    return lamp;
+  }
+
+  function normalizeSites(zone,sites) {
+    if(!Array.isArray(sites))throw TypeError('Invalid lamp list');
+    const ids=new Set();
+    return sites.map((record,i)=>{
+      const id=record?.id || zone.id+':'+(i+1);
+      if(typeof id!=='string'||ids.has(id) || ![record?.mount,record?.aim].every(
+          p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)
+        ) || !Number.isFinite(record.peak) || record.peak<=0 || !record.defaults){
+        throw TypeError('Invalid fixture in '+zone.id);
+      }
+      ids.add(id);
+      return {...record,id,mount:record.mount.slice(),aim:record.aim.slice(),defaults:{...record.defaults}};
+    });
+  }
+
+  function reindex() {
+    fixtures.length=0;
+    for(const zone of zones){
+      for(const lamp of byZone.get(zone.id)){
+        lamp.id=fixtures.length;
         fixtures.push(lamp);
-        return lamp;
-      });
-      byZone.set(zone.id,list);
+      }
     }
-    villageBounds = new T.Box3().setFromPoints(fixtures.map(lamp => lamp.position));
+  }
+
+  function readSurvey() {
+    for(const zone of zones){
+      const sites=normalizeSites(zone,zone.fixtures);
+      byZone.set(zone.id,sites.map(site=>configureLamp({zone,settings:{...site.defaults}},site)));
+    }
+    reindex();
   }
 
   function bytesTexture(bytes, width, height) {
@@ -64,13 +97,13 @@
   // A ground-plane spatial index restricts each fragment to fixtures within
   // reach of its cell. The same lookup also works on roofs and vertical walls.
   function makeAtlas() {
-    if (fixtures.length >= 255) throw Error('The lighting index exceeds the byte lookup capacity.');
+    const bounds=fixtures.length?new T.Box3().setFromPoints(fixtures.map(l=>l.position)):streaming.bounds(streaming.manifest.bounds);
     const origin = new T.Vector2(
-      Math.floor((villageBounds.min.x-range)/cellSize)*cellSize,
-      Math.floor((villageBounds.min.z-range)/cellSize)*cellSize
+      Math.floor((bounds.min.x-range)/cellSize)*cellSize,
+      Math.floor((bounds.min.z-range)/cellSize)*cellSize
     );
-    const cols = Math.ceil((villageBounds.max.x+range-origin.x)/cellSize);
-    const rows = Math.ceil((villageBounds.max.z+range-origin.y)/cellSize);
+    const cols = Math.max(1,Math.ceil((bounds.max.x+range-origin.x)/cellSize));
+    const rows = Math.max(1,Math.ceil((bounds.max.z+range-origin.y)/cellSize));
     const cells = Array.from({length:cols*rows},()=>[]);
     for (const lamp of fixtures) {
       const p = lamp.position;
@@ -82,19 +115,46 @@
         }
       }
     }
-    const groups = Math.max(1,Math.ceil(Math.max(...cells.map(ids=>ids.length))/4));
-    const indexBytes = new Uint8Array(rows*cols*groups*4);
-    cells.forEach((ids,i)=>indexBytes.set(ids,i*groups*4));
-    const min = villageBounds.min.clone().addScalar(-.1);
-    const span = villageBounds.getSize(new T.Vector3()).addScalar(.2);
-    const params = new Uint8Array(fixtures.length*16);
+    // RG and BA hold two 16-bit fixture IDs. Packing both textures in two
+    // dimensions avoids an artificial 255-light or one-row-per-light limit.
+    const groups = Math.max(1,Math.ceil(cells.reduce((n,a)=>Math.max(n,a.length),0)/2));
+    const maxSize=renderer.capabilities.maxTextureSize || 4096;
+    const texels=cols*rows*groups;
+    const indexWidth=Math.min(maxSize,texels), indexHeight=Math.ceil(texels/indexWidth);
+    if(indexHeight>maxSize)throw RangeError('Fixture density exceeds texture capacity');
+    const indexBytes = new Uint8Array(indexWidth*indexHeight*4);
+    cells.forEach((ids,i)=>ids.forEach((id,j)=>{
+      const offset=i*groups*4+2*j;
+      indexBytes[offset]=id>>8;
+      indexBytes[offset+1]=id&255;
+    }));
+    const min = bounds.min.clone().addScalar(-.1);
+    const span = bounds.getSize(new T.Vector3()).addScalar(.2);
+    const lampColumns=Math.min(Math.max(1,fixtures.length),Math.floor(maxSize/4));
+    const lampRows=Math.max(1,Math.ceil(fixtures.length/lampColumns));
+    const params = new Uint8Array(lampColumns*lampRows*16);
     return {origin,cols,rows,groups,min,span,params,
-      index:bytesTexture(indexBytes,cols*groups,rows),
-      values:bytesTexture(params,4,fixtures.length)};
+      index:bytesTexture(indexBytes,indexWidth,indexHeight),
+      values:bytesTexture(params,4*lampColumns,lampRows)};
+  }
+
+  function replaceAtlas() {
+    const previous=atlas;
+    atlas=makeAtlas();
+    uniforms.villageIndices.value=atlas.index;
+    uniforms.villageParams.value=atlas.values;
+    uniforms.villageOrigin.value=atlas.origin;
+    uniforms.villageMin.value=atlas.min;
+    uniforms.villageSpan.value=atlas.span;
+    uniforms.villageGrid.value.set(atlas.cols,atlas.rows);
+    uniforms.villageIndexSize.value.set(atlas.index.image.width,atlas.index.image.height);
+    uniforms.villageParamSize.value.set(atlas.values.image.width,atlas.values.image.height);
+    previous?.index.dispose();
+    previous?.values.dispose();
   }
 
   function encodeLamp(lamp) {
-    const {position:p, direction:d, site, color, strength} = lamp;
+    const {position:p, direction:d, site, color} = lamp;
     const row = lamp.id*16, bytes = atlas.params;
     for (const [axis,offset] of [['x',0],['y',2],['z',4]]) {
       const encoded = Math.round(65535 * (p[axis]-atlas.min[axis])/atlas.span[axis]);
@@ -112,15 +172,17 @@
     bytes[row+14] = Math.round(255*color.b/peakColor);
     // The selected fixtures use real Three.js shadow-mapped lights. Leave
     // their energy out of the additional diffuse field to avoid double light.
-    const energy = lamp.zone===selected ? 0 : peakColor*site.peak*strength;
-    bytes[row+15] = Math.round(255*Math.sqrt(clamp(energy/2048,0,1)));
+    lamp.peakFactor=peakColor*site.peak;
+    encodeEnergy(lamp);
+  }
+
+  function encodeEnergy(lamp) {
+    const energy = shadowed.has(lamp) ? 0 : lamp.peakFactor*lamp.strength;
+    atlas.params[lamp.id*16+15] = Math.round(255*Math.sqrt(clamp(energy/2048,0,1)));
   }
 
   function addVillageShader(shader) {
-    Object.assign(shader.uniforms,{
-      villageIndices:{value:atlas.index}, villageParams:{value:atlas.values},
-      villageOrigin:{value:atlas.origin}, villageMin:{value:atlas.min}, villageSpan:{value:atlas.span}
-    });
+    Object.assign(shader.uniforms,uniforms);
     shader.vertexShader = 'varying vec3 villagePosition;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
       '#include <project_vertex>\nvillagePosition=(modelMatrix*vec4(transformed,1.0)).xyz;'
@@ -131,18 +193,21 @@
       uniform vec2 villageOrigin;
       uniform vec3 villageMin, villageSpan;
       float villageU16(vec2 bytes) { return dot(bytes,vec2(65280.,255.))/65535.; }
-      vec3 villageLamp(float encoded,vec3 normalWorld) {
-        if(encoded<.001) return vec3(0.);
-        float row=(floor(encoded*255.+.5)-.5)/${fixtures.length}.;
-        vec4 energy=texture2D(villageParams,vec2(.875,row));
+      uniform vec2 villageGrid, villageIndexSize, villageParamSize;
+      vec3 villageLamp(float id,vec3 normalWorld) {
+        if(id<.5) return vec3(0.);
+        float idx=id-1., entries=villageParamSize.x*.25;
+        vec2 uv=(vec2(mod(idx,entries)*4.,floor(idx/entries))+.5)/villageParamSize;
+        vec2 stepX=vec2(1./villageParamSize.x,0.);
+        vec4 energy=texture2D(villageParams,uv+3.*stepX);
         if(energy.a<.001) return vec3(0.);
-        vec4 p=texture2D(villageParams,vec2(.125,row));
-        vec4 q=texture2D(villageParams,vec2(.375,row));
+        vec4 p=texture2D(villageParams,uv);
+        vec4 q=texture2D(villageParams,uv+stepX);
         vec3 lamp=villageMin+villageSpan*vec3(villageU16(p.xy),villageU16(p.zw),villageU16(q.xy));
         vec3 ray=villagePosition-lamp;
         float dist2=dot(ray,ray);
         if(dist2>=${range*range}.) return vec3(0.);
-        vec4 cone=texture2D(villageParams,vec2(.625,row));
+        vec4 cone=texture2D(villageParams,uv+2.*stepX);
         vec3 axis=normalize(vec3(q.zw,cone.x)*2.-1.);
         vec3 direction=ray*inversesqrt(max(dist2,.0001));
         float mask=smoothstep(cone.y,max(cone.y+.0001,cone.z),dot(direction,axis));
@@ -152,13 +217,15 @@
       }
       vec3 villageIrradiance(vec3 normalWorld) {
         vec2 cell=floor((villagePosition.xz-villageOrigin)/${cellSize}.);
-        if(any(lessThan(cell,vec2(0.)))||any(greaterThanEqual(cell,vec2(${atlas.cols}.,${atlas.rows}.)))) return vec3(0.);
+        if(any(lessThan(cell,vec2(0.)))||any(greaterThanEqual(cell,villageGrid))) return vec3(0.);
         vec3 sum=vec3(0.);
         for(int g=0;g<${atlas.groups};g++){
-          vec2 uv=vec2((cell.x*${atlas.groups}.+float(g)+.5)/${atlas.cols*atlas.groups}.,(cell.y+.5)/${atlas.rows}.);
-          vec4 ix=texture2D(villageIndices,uv);
-          if(ix.x<.001) break;
-          sum+=villageLamp(ix.x,normalWorld)+villageLamp(ix.y,normalWorld)+villageLamp(ix.z,normalWorld)+villageLamp(ix.w,normalWorld);
+          float idx=(cell.y*villageGrid.x+cell.x)*${atlas.groups}.+float(g);
+          vec2 uv=(vec2(mod(idx,villageIndexSize.x),floor(idx/villageIndexSize.x))+.5)/villageIndexSize;
+          vec4 ix=floor(texture2D(villageIndices,uv)*255.+.5);
+          float a=dot(ix.rg,vec2(256.,1.));
+          if(a<.5) break;
+          sum+=villageLamp(a,normalWorld)+villageLamp(dot(ix.ba,vec2(256.,1.)),normalWorld);
         }
         return sum;
       }
@@ -170,7 +237,13 @@
 
   function styleMesh(mesh,nearby) {
     const old = mesh.material;
-    if (old.userData.villageLit) return;
+    if (old.userData.villageLit) {
+      if(old.userData.groups!==atlas.groups) {
+        old.userData.groups=atlas.groups;
+        old.needsUpdate=true;
+      }
+      return;
+    }
     if (!nearby) {
       old.color.copy(nightTint);
       return;
@@ -179,7 +252,8 @@
     const next = new T.MeshPhongMaterial({map:old.map,side:T.DoubleSide,flatShading:true,specular:0x060708,shininess:8});
     next.userData.villageLit = true;
     next.onBeforeCompile = addVillageShader;
-    next.customProgramCacheKey = ()=>'village-light-field-v1';
+    next.userData.groups=atlas.groups;
+    next.customProgramCacheKey=()=>'village-layout-field-'+next.userData.groups;
     next.shadowSide = T.DoubleSide;
     mesh.material = next;
     mesh.castShadow = mesh !== streaming.preview?.mesh;
@@ -187,18 +261,22 @@
     old.dispose();
   }
 
-  function installMaterials() {
-    function style(page) {
+  function style(page) {
       for (const part of page.parts) {
         if (!part.group) continue;
         const nearby=fixtures.some(lamp=>part.box.distanceToPoint(lamp.position)<=range);
         for (const mesh of part.group.children) styleMesh(mesh,nearby);
       }
-    }
-    const original = streaming.stylePage.bind(streaming);
-    streaming.stylePage = page=>{original(page);style(page);};
+  }
+  function refreshMaterials() {
     if (streaming.preview) styleMesh(streaming.preview.mesh,true);
     for (const page of streaming.pages.values()) if (page.status==='ready') style(page);
+  }
+
+  function installMaterials(){
+    const original=streaming.stylePage.bind(streaming);
+    streaming.stylePage=page=>{original(page);style(page);};
+    refreshMaterials();
   }
 
   function makeSpot() {
@@ -213,53 +291,33 @@
     return spot;
   }
 
-  // All village housings and emitters share a handful of instanced draws.
-  function makeModels() {
-    function batch(geometry,color,count) {
-      const batch=new T.InstancedMesh(geometry,new T.MeshBasicMaterial({color}),count);
-      batch.frustumCulled=false;
-      fixtureMeshes.add(batch);
-      return batch;
-    }
-    const poles=fixtures.filter(lamp=>lamp.site.kind==='pole');
-    const body=batch(new T.CylinderGeometry(.09,.13,.13,8),0x39414a,fixtures.length);
-    const emitter=batch(new T.SphereGeometry(.08,8,6),0xffffff,fixtures.length);
-    const support=batch(new T.CylinderGeometry(.046,.067,1,8),0x37434d,poles.length);
-    const arm=batch(new T.BoxGeometry(.26,.055,.065),0x37434d,poles.length);
-    const object=new T.Object3D();
-    poles.forEach((lamp,i)=>{
-      const length=Math.max(.35,lamp.site.mount[2]-lamp.site.aim[2]);
-      object.position.copy(lamp.position).add(new T.Vector3(-.18,-length/2,0));
-      object.scale.set(1,length,1);object.updateMatrix();support.setMatrixAt(i,object.matrix);
-      object.position.copy(lamp.position).add(new T.Vector3(-.095,.1,0));
-      object.scale.set(1,1,1);object.updateMatrix();arm.setMatrixAt(i,object.matrix);
-    });
-    for(const lamp of fixtures) {
-      object.position.copy(lamp.position);object.updateMatrix();emitter.setMatrixAt(lamp.id,object.matrix);
-    }
-    return {body,emitter,object};
+  function shadowPool() {
+    const local=byZone.get(selected.id);
+    const active=local.slice(0,spots.length);
+    const editing=local.find(lamp=>lamp.site.id===selectedId);
+    if(editing && !active.includes(editing))active[spots.length-1]=editing;
+    return active;
   }
 
-  function updateFixtures() {
-    const down = new T.Vector3(0,-1,0);
+  function updateFixtures(lightingOnly=false) {
+    const locals=shadowPool();
+    shadowed=new Set(locals);
     for (const lamp of fixtures) {
-      const {site,settings,position} = lamp, base=site.defaults;
+      const {site,settings} = lamp, base=site.defaults;
       const input=key=>settings[key] ?? base[key];
-      const heading=radians(bounded(input('angle'),lamp.defaultHeading,0,360));
-      lamp.halfBeam=radians(bounded(input('beam'),70,20,100))/2;
       const relative=settings.enabled===false?0:bounded(input('intensity'),75,0,100)/100;
-      lamp.strength=relative*(powered?master/100:0);
-      lamp.color=colorTemperature(bounded(input('kelvin'),3000,2200,6500));
-      lamp.direction=new T.Vector3(Math.sin(heading)*Math.sin(lamp.tilt),-Math.cos(lamp.tilt),-Math.cos(heading)*Math.sin(lamp.tilt));
-      encodeLamp(lamp);
-      const object=models.object;
-      object.position.copy(position).addScaledVector(lamp.direction,-.095);
-      object.quaternion.setFromUnitVectors(down,lamp.direction);
-      object.updateMatrix();models.body.setMatrixAt(lamp.id,object.matrix);
-      const color=lamp.strength?lamp.color.clone().multiplyScalar(.18+.95*lamp.strength):new T.Color(0x394248);
-      models.emitter.setColorAt(lamp.id,color);
+      lamp.strength=relative*(powered?master/100:0)*((levels.get(lamp.zone.id)??100)/100);
+      if (!lightingOnly) {
+        const heading = radians(bounded(input('angle'),lamp.defaultHeading,0,360));
+        lamp.halfBeam = radians(bounded(input('beam'),70,20,100))/2;
+        lamp.color = colorTemperature(bounded(input('kelvin'),3000,2200,6500));
+        lamp.direction = new T.Vector3(Math.sin(heading)*Math.sin(lamp.tilt),-Math.cos(lamp.tilt),-Math.cos(heading)*Math.sin(lamp.tilt));
+        encodeLamp(lamp);
+      } else {
+        encodeEnergy(lamp);
+      }
     }
-    const locals=byZone.get(selected.id);
+    models.update(lightingOnly);
     spots.forEach((spot,i)=>{
       const lamp=locals[i];
       if(!lamp){spot.intensity=0;return;}
@@ -270,8 +328,6 @@
       spot.intensity=lamp.site.peak*lamp.strength;
       spot.angle=lamp.halfBeam;
     });
-    models.body.instanceMatrix.needsUpdate=true;
-    models.emitter.instanceColor.needsUpdate=true;
     atlas.values.needsUpdate=true;
     viewer.state.dirty=true;
   }
@@ -282,8 +338,55 @@
     group.forEach((lamp,i)=>{if(settings[i]) lamp.settings={...lamp.site.defaults,...settings[i]};});
     updateFixtures();
   }
-  function setMaster(value) {master=bounded(value,100,0,100);updateFixtures();}
-  function setVillagePower(enabled) {powered=Boolean(enabled);updateFixtures();}
+  function setMaster(value) {master=bounded(value,100,0,100);updateFixtures(true);}
+  function setVillagePower(enabled) {powered=Boolean(enabled);updateFixtures(true);}
+  function setZoneLevels(changes) {
+    let changed=false;
+    for(const [id,value] of Object.entries(changes || {})){
+      if(!byZone.has(id))continue;
+      const level=bounded(value,100,0,100);
+      if(level===(levels.get(id)??100))continue;
+      levels.set(id,level);
+      changed=true;
+    }
+    if(changed)updateFixtures(true);
+  }
+
+  function currentLamp(){
+    return byZone.get(selected.id).find(l=>l.site.id===selectedId) || null;
+  }
+  function selectFixture(zoneId,id) {
+    if(selected.id!==zoneId)return;
+    selectedId=id;
+    editor?.select(currentLamp());
+    updateFixtures(true);
+  }
+  function setLayouts(changes) {
+    const entries=Object.entries(changes || {}).filter(([id])=>byZone.has(id));
+    if(!entries.length)return;
+    const edits=entries.map(([id,sites])=>[id,normalizeSites(zoneById.get(id),sites)]);
+    const nextCount=edits.reduce((n,[id,sites])=>n+sites.length-byZone.get(id).length,fixtures.length);
+    if(nextCount>65535)throw RangeError('This layout exceeds the 16-bit fixture index.');
+    let newGeometry=false;
+    for(const [id,sites] of edits){
+      const old=byZone.get(id);
+      const oldById=new Map(old.map(l=>[l.site.id,l]));
+      if(old.length!==sites.length || sites.some((s,i)=>s.id!==old[i]?.site.id || s.kind!==old[i]?.site.kind))newGeometry=true;
+      const zone=zoneById.get(id);
+      byZone.set(id,sites.map(s=>configureLamp(oldById.get(s.id)||{zone,settings:{...s.defaults}},s)));
+    }
+    reindex();
+    replaceAtlas();
+    if(newGeometry){
+      models.dispose();
+      models=window.VillageLampTypes.createModels(T,fixtureMeshes,fixtures);
+    }
+    refreshMaterials();
+    editor.select(currentLamp());
+    updateFixtures();
+  }
+  function setLayout(id,sites){setLayouts({[id]:sites});}
+  function getLayout(id){return (byZone.get(id) || []).map(l=>JSON.parse(JSON.stringify(l.site)));}
 
   function makeMarkers() {
     const layer=document.createElement('div');
@@ -333,7 +436,7 @@
         button.setAttribute('aria-pressed',String(selected===zone));
       }
     }
-    scene.onBeforeRender=show;
+    scene.onBeforeRender=()=>{show();editor?.beforeRender();};
     return {show};
   }
 
@@ -367,25 +470,32 @@
   }
   function setView(mode) {
     if(!['street','aerial','village'].includes(mode))return;
+    if(view!==mode)editor?.cancelPlacement(true);
     view=mode;
     viewer.state.keys.clear();viewer.state.down=null;viewer.state.picking=false;
     fitFov();
     if(mode==='village') villageCamera();
     else if(mode==='street') viewer.setPoseSource({...selected.camera,grounded:true,title:selected.name});
     else{
-      const extent=new T.Box3().setFromPoints(byZone.get(selected.id).map(l=>l.position)).getSize(new T.Vector3());
+      const box=new T.Box3().setFromPoints(byZone.get(selected.id).map(l=>l.position));
+      const center=streaming.point(selected.center);
+      box.expandByPoint(center);
+      const extent=box.getSize(new T.Vector3());
       const span=Math.max(extent.x,extent.z,9);
       const radius=Math.max(22,span*1.65)/Math.min(1,Math.max(.55,camera.aspect));
-      viewer.setOrbit({target:streaming.point(selected.center).toArray(),radius,azimuth:2.89,polar:.47});
+      viewer.setOrbit({target:box.getCenter(new T.Vector3()).toArray(),radius,azimuth:2.89,polar:.47});
     }
     scene.fog.density=mode==='village'?.00048:.004;
     markers.show();
   }
   function setZone(id) {
-    const zone=byZone.get(id)?.[0]?.zone;
+    const zone=zoneById.get(id);
     if(!zone||zone===selected)return;
+    editor?.cancelPlacement(true);
     selected=zone;
-    updateFixtures();
+    selectedId=null;
+    editor?.select(null);
+    updateFixtures(true);
     if(view!=='village')setView(view);
     else markers.show();
   }
@@ -396,21 +506,27 @@
       return;
     }
     readSurvey();
-    atlas=makeAtlas();
+    replaceAtlas();
     scene.background=new T.Color(0x182530);
     scene.fog=new T.FogExp2(0x202e3d,.00048);
     scene.add(new T.AmbientLight(moon,moonStrength),fixtureMeshes);
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=T.PCFSoftShadowMap;
-    for(let i=0;i<Math.max(...zones.map(z=>z.fixtures.length));i++)spots.push(makeSpot());
-    models=makeModels();
+    for(let i=0;i<3;i++)spots.push(makeSpot());
+    models=window.VillageLampTypes.createModels(T,fixtureMeshes,fixtures);
+    editor=window.VillageSceneEditor.create(T,viewer,fixtureMeshes,{
+      localView:()=>view!=='village',fixtureHit:ray=>models.pickHit(ray)
+    });
     installMaterials();
     markers=makeMarkers();
     updateFixtures();
     setView('village');
     new ResizeObserver(resizeView).observe(renderer.domElement);
     window.lightingPilot={
-      ready:true,applyZone,setZone,setView,setMaster,setVillagePower,
+      ready:true,applyZone,setZone,setView,setMaster,setVillagePower,setZoneLevels,
+      setLayout,setLayouts,getLayout,selectFixture,
+      beginPlacement:id=>id===selected.id && editor.beginPlacement(id),
+      cancelPlacement:()=>editor.cancelPlacement(),pickPlacementCenter:()=>editor.pickPlacementCenter(),
       apply:settings=>applyZone(selected.id,settings),
       get zoneId(){return selected.id;},
       get view(){return view;}

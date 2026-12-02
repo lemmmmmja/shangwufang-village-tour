@@ -4,12 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#12191d">
-  <meta name="description" content="在建德上吴方村的三维实景中查看全村夜景，按区域调整灯具亮度、色温和照射方向。">
+  <meta name="description" content="在建德上吴方村的三维实景中布置与移动灯具，设计街巷和田边的夜景，并分区域预演整夜照明。">
   <title>上吴方村 · 全村夜景照明</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="pilot.css?v=village1">
-  <script src="village-lights.js?v=village1" defer></script>
-  <script src="pilot.js?v=village1" defer></script>
+  <link rel="stylesheet" href="pilot.css?v=editor2">
+  <link rel="stylesheet" href="custom-modules.css?v=editor2">
+  <script src="lamp-types.js?v=editor2" defer></script>
+  <script src="village-lights.js?v=editor2" defer></script>
+  <script src="zone-controls.js?v=editor2" defer></script>
+  <script src="custom-modules.js?v=editor2" defer></script>
+  <script src="pilot.js?v=editor2" defer></script>
 </head>
 <body>
   <header class="page-head">
@@ -22,7 +26,7 @@
 
   <main class="workbench">
     <section class="scene" aria-label="上吴方村三维夜景">
-      <iframe id="scene" src="scene.html?v=village1" title="可漫游的全村三维夜景" allow="fullscreen" allowfullscreen></iframe>
+      <iframe id="scene" src="scene.html?v=editor2" title="可漫游的全村三维夜景" allow="fullscreen" allowfullscreen></iframe>
       <div class="scene-loading" id="scene-loading">
         <div class="loading-card"><span class="loader" aria-hidden="true"></span><p id="scene-status" role="status">正在加载全村夜景…</p><button type="button" id="retry" hidden>重新加载</button></div>
       </div>
@@ -33,6 +37,10 @@
           <button type="button" data-view="aerial" aria-pressed="false">分区俯瞰</button>
           <button type="button" data-view="street" aria-pressed="false">行人视角</button>
         </div>
+      </div>
+      <div class="place-prompt" id="place-prompt" hidden>
+        <p id="place-instruction" role="status"></p>
+        <div><button type="button" id="place-center">选取画面中心</button><button type="button" id="cancel-placement">取消选点</button></div>
       </div>
       <div class="view-hint" id="view-hint"></div>
     </section>
@@ -51,6 +59,17 @@
       <section class="zone-controls" aria-label="分区调灯">
         <div class="panel-intro"><h2><label for="zone">照明分区</label></h2><span id="active-count"></span></div>
         <div class="select-wrap zone-select"><select id="zone"></select></div>
+        <div class="panel-tabs" role="tablist" aria-label="分区工具">
+          <button type="button" role="tab" id="tab-edit" aria-controls="edit-tools" aria-selected="true">布灯编辑</button>
+          <button type="button" role="tab" id="tab-dynamics" aria-controls="time-tools" aria-selected="false" tabindex="-1">区域联动</button>
+        </div>
+      </section>
+      <section id="edit-tools" role="tabpanel" aria-labelledby="tab-edit">
+        <div class="add-row">
+          <div><label for="add-module">添加灯具</label><div class="select-wrap"><select id="add-module"></select></div></div>
+          <button id="add-fixture" class="primary-action" type="button" disabled>在场景中添加</button>
+        </div>
+        <p id="zone-recommendation" class="zone-note"></p>
         <div class="scenario-row">
           <label for="scenario">本区方案</label>
           <div class="select-wrap"><select id="scenario" aria-label="本区照明方案">
@@ -62,13 +81,16 @@
           </select></div>
         </div>
         <fieldset class="fixture-picker"><legend>选择灯具</legend><div class="lamp-options" id="fixture-options"></div></fieldset>
-      </section>
-
+        <p id="empty-zone" class="zone-note" hidden>本区还没有灯具，选择上方形式后即可布点。</p>
       <section class="fixture" aria-labelledby="fixture-name">
         <div class="fixture-head">
           <div><p class="section-label">当前灯具</p><h2 id="fixture-name">灯具参数</h2></div>
           <label class="power"><input id="power" type="checkbox" role="switch" checked aria-label="当前灯具电源"><span class="toggle" aria-hidden="true"></span><span id="power-label">开启</span></label>
         </div>
+        <div class="edit-actions"><button id="move-fixture" type="button" disabled>移动位置</button><button id="delete-fixture" type="button">移除灯具</button></div>
+        <div class="scenario-row fixture-type"><label for="fixture-kind">灯具形式</label><div class="select-wrap"><select id="fixture-kind"></select></div></div>
+        <div class="range-row"><div><label for="fixture-height">安装高度</label><output for="fixture-height" id="fixture-height-value"></output></div>
+          <input id="fixture-height" type="range" min="0" max="12" step="0.05"></div>
         <div class="range-row">
           <div><label for="intensity">亮度</label><output for="intensity" id="intensity-value"></output></div>
           <input type="range" id="intensity" min="0" max="100" step="1">
@@ -88,7 +110,13 @@
           <div class="endpoints" aria-hidden="true"><span>窄</span><span>宽</span></div>
         </div>
       </section>
-      <div class="panel-foot"><button id="reset" type="button">恢复本区默认方案</button><p>灯位为模拟布置，画面用于比较相对明暗。照度尚未按现场测量值校准。</p></div>
+      <div id="custom-modules"></div>
+      <div class="layout-tools"><button id="undo-edit" type="button" disabled>撤销布灯操作</button><button id="reset" type="button">恢复本区默认方案</button></div>
+      </section>
+      <section id="time-tools" role="tabpanel" aria-labelledby="tab-dynamics" hidden>
+        <section id="zone-dynamics" class="zone-controls" aria-label="分区动态照明"></section>
+      </section>
+      <footer class="panel-foot"><p id="edit-status" role="status" aria-live="polite"></p><p id="save-status">布灯方案自动保存在当前浏览器。</p><p>画面用于比较相对明暗，照度尚未按现场测量值校准。</p></footer>
     </aside>
   </main>
 </body>

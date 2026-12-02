@@ -124,3 +124,30 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px s
   .view-picker button { padding: .38rem .4rem; font-size: .8rem; }
 }
 @media (max-height:540px) and (max-width:720px) { .scene { position: relative; } }
+.panel-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: 3px; margin: 1rem 0; border: 1px solid #bfc1b3; border-radius: 6px; }
+.panel-tabs button { min-height: 36px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: .92rem; }
+.panel-tabs button[aria-selected="true"] { background: #34483e; color: #fff; font-weight: 600; }
+.add-row { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: .5rem; }
+.add-row label { display: block; margin-bottom: .4rem; font-size: .9rem; font-weight: 600; }
+.add-row select { height: 39px; }
+.primary-action, .edit-actions button, .layout-tools button, .place-prompt button { border: 1px solid #9ca497; border-radius: 4px; padding: .47rem .6rem; min-height: 36px; font-size: .86rem; color: #36473b; background: transparent; }
+.primary-action { background: #415546; color: white; border-color: #415546; min-height: 39px; }
+button:disabled { opacity: .5; cursor: default; }
+.edit-actions, .layout-tools { display: grid; gap: .45rem; grid-template-columns: 1fr 1fr; }
+.edit-actions { margin-bottom: .75rem; }
+.layout-tools { margin-top: 1rem; }
+.layout-tools #reset { font-size: .86rem; }
+.zone-note { color: var(--muted); margin: .45rem 0 .8rem; font-size: .83rem; line-height: 1.52; }
+.fixture-type select { height: 36px; }
+.fixture { padding-top: .85rem; }
+.panel-foot { gap: .3rem; }
+#edit-status:empty { display: none; }
+#edit-status { color: #415546; font-weight: 600; }
+.place-prompt { position: absolute; bottom: clamp(12px,2vw,28px); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 20px); display: grid; gap: .43rem; padding: .65rem .8rem; border: 1px solid #c7ad7b; color: #fff9ea; background: #1e2929f4; border-radius: 6px; }
+.place-prompt p { margin: 0; font-size: .87rem; line-height: 1.5; }
+.place-prompt > div { display: flex; gap: .4rem; }
+.place-prompt button { background: #faf3e3; border-color: transparent; color: #343a31; min-height: 30px; padding: .28rem .55rem; }
+.place-prompt #cancel-placement { background: transparent; border-color: #828d83; color: white; }
+.place-prompt:not([hidden]) ~ #view-hint { display: none; }
+.lamp-options { max-height: 185px; overflow: auto; padding: 2px; }
+@media (max-width:720px) { .place-prompt { bottom: 5px; left: 8px; transform: none; max-width: calc(100% - 16px); z-index: 1; } .place-prompt p { font-size: .8rem; } }

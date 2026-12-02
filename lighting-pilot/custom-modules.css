@@ -1,0 +1,37 @@
+.custom-modules {
+  margin: 1rem 0;
+  padding: .65rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.custom-modules summary {
+  padding: .35rem 0;
+  font-size: .95rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.module-count:not(:empty) {
+  margin-left: .5rem;
+  color: var(--muted);
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+.module-panel { display: grid; gap: .85rem; padding: .65rem 0 .25rem; }
+.module-panel form, .module-library { display: grid; gap: .4rem; }
+.module-panel label { color: var(--muted); font-size: .85rem; }
+.module-line { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .45rem; }
+.module-panel input, .module-panel button {
+  min-height: 39px;
+  padding: .45rem .65rem;
+  border: 1px solid #a7aa9c;
+  border-radius: 5px;
+  color: var(--ink);
+  background: #fdfcf7;
+  font: inherit;
+  font-size: .88rem;
+}
+.module-actions, .module-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.module-panel #module-place { color: #fff; background: #465840; border-color: #465840; }
+.module-panel button:disabled { opacity: .55; cursor: default; }
+.module-panel .module-description, .module-feedback { margin: 0; color: var(--muted); font-size: .81rem; }
+.module-feedback:has(#module-status:empty):has(#module-undo[hidden]) { display: none; }

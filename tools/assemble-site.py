@@ -13,36 +13,47 @@ DESTINATION = ROOT / '_site'
 LIMIT = 1_000_000_000
 
 
-def add_lighting_pilot(destination, archive_bytes):
+def add_night_lighting(destination, archive_bytes):
     source = ROOT / 'lighting-pilot'
-    pilot = destination / 'lighting-pilot'
-    shutil.copytree(source, pilot, dirs_exist_ok=True)
-    for file in ['index.html', 'pilot.css', 'pilot.js', 'engine.js', 'scene.css']:
-        if not (pilot / file).is_file():
-            raise ValueError('Missing lighting pilot asset: ' + file)
+    night = destination / 'night-lighting'
+    shutil.copytree(source, night)
+    for file in ['index.html', 'pilot.css', 'pilot.js', 'engine.js', 'scene.css', 'village-lights.js']:
+        if not (night / file).is_file():
+            raise ValueError('Missing night lighting asset: ' + file)
 
     homepage = destination / 'index.html'
     original = homepage.read_text(encoding='utf-8')
     if '<base href="viewer/">' not in original or '</body>' not in original:
         raise ValueError('Unexpected village viewer entry point')
     scene = original.replace('<base href="viewer/">', '<base href="../viewer/">', 1)
-    scene = scene.replace('</head>', '<link rel="stylesheet" href="../lighting-pilot/scene.css"></head>', 1)
-    scene = scene.replace('</body>', '<script src="../lighting-pilot/engine.js"></script></body>', 1)
-    (pilot / 'scene.html').write_text(scene, encoding='utf-8')
+    scene = scene.replace('</head>', '<link rel="stylesheet" href="../night-lighting/scene.css?v=village1"></head>', 1)
+    scene = scene.replace('</body>', '<script src="../night-lighting/village-lights.js?v=village1"></script>'
+                          '<script src="../night-lighting/engine.js?v=village1"></script></body>', 1)
+    (night / 'scene.html').write_text(scene, encoding='utf-8')
+
+    # The address shared in the first trial now opens the daytime village.
+    legacy = destination / 'lighting-pilot'
+    legacy.mkdir()
+    (legacy / 'index.html').write_text(
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<title>上吴方村实景漫游</title><meta http-equiv="refresh" content="0;url=../">'
+        '<link rel="canonical" href="../"></head><body><a href="../">进入白天村庄漫游</a>'
+        '</body></html>', encoding='utf-8')
 
     # Both original entry points resolve relative links against the viewer directory.
-    nav = '<div class="views">'
-    link = '<a class="lighting-entry" href="../lighting-pilot/" lang="zh-CN">夜间调灯 · Lighting pilot</a>'
-    style = ('<style>.views .lighting-entry{flex:none;white-space:nowrap;text-decoration:none;'
-             'border:1px solid #8f7044;border-radius:2px;color:#694b24;background:#fffaf1;'
-             'font:500 12px/1.3 Arial,sans-serif;padding:9px 10px}'
-             '.views .lighting-entry:focus-visible{outline:2px solid currentColor}</style>')
-    added_bytes = sum(f.stat().st_size for f in pilot.rglob('*') if f.is_file())
+    nav_end = '</div></nav>'
+    link = '<a class="lighting-entry" href="../night-lighting/" lang="zh-CN">夜间照明</a>'
+    style = ('<style>.options .lighting-entry{flex:none;white-space:nowrap;text-decoration:none;'
+             'color:inherit;border-left:1px solid var(--line);padding:6px 6px 6px 12px;'
+             'font:400 12px/1.3 Arial,sans-serif}.options .lighting-entry:hover{text-decoration:underline}'
+             '.options .lighting-entry:focus-visible{outline:2px solid currentColor}</style>')
+    added_bytes = (legacy / 'index.html').stat().st_size
+    added_bytes += sum(f.stat().st_size for f in night.rglob('*') if f.is_file())
     for page in [homepage, destination / 'viewer' / 'index.html']:
         html = page.read_text(encoding='utf-8')
-        if nav not in html:
+        if html.count(nav_end) != 1:
             raise ValueError('Cannot locate original village navigation')
-        html = html.replace(nav, nav + link, 1).replace('</head>', style + '</head>', 1)
+        html = html.replace(nav_end, link + nav_end, 1).replace('</head>', style + '</head>', 1)
         added_bytes += len(html.encode('utf-8')) - page.stat().st_size
         page.write_text(html, encoding='utf-8')
     if archive_bytes + added_bytes >= LIMIT:
@@ -110,8 +121,8 @@ def build():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with site.open(entry) as source, target.open('wb') as output:
                         shutil.copyfileobj(source, output)
-    add_lighting_pilot(DESTINATION, total)
-    print(f'Verified the original {total:,} bytes and added the lighting pilot for GitHub Pages.')
+    add_night_lighting(DESTINATION, total)
+    print(f'Verified the original {total:,} bytes and added the village night lighting feature.')
 
 
 if __name__ == '__main__':

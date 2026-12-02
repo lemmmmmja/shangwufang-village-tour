@@ -22,8 +22,8 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Verify and extract website
         run: python3 tools/assemble-site.py
-      - name: Check lighting controls and rendered street surfaces
-        timeout-minutes: 8
+      - name: Check the daytime entrance and village lighting
+        timeout-minutes: 12
         run: python3 tools/verify_lighting.py _site --screenshots "$RUNNER_TEMP/lighting-views"
       - name: Keep lighting preview screenshots
         if: always()
@@ -51,7 +51,7 @@ jobs:
       - name: Publish website
         id: deployment
         uses: actions/deploy-pages@v4
-      - name: Confirm the live pilot entry and its scene
+      - name: Confirm the live daytime entrance and separate night feature
         env:
           SITE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
@@ -60,9 +60,13 @@ jobs:
           from urllib.request import urlopen
           from urllib.parse import urljoin
           root = os.environ['SITE_URL'].rstrip('/') + '/'
-          for path, marker in [('lighting-pilot/', 'id="scene"'),
-                               ('lighting-pilot/scene.html', '../lighting-pilot/engine.js'),
-                               ('lighting-pilot/engine.js', 'window.lightingPilot')]:
+          for path, marker in [('', 'href="../night-lighting/"'),
+                               ('viewer/', 'href="../night-lighting/"'),
+                               ('lighting-pilot/', '0;url=../'),
+                               ('night-lighting/', 'id="scene"'),
+                               ('night-lighting/scene.html', '../night-lighting/engine.js'),
+                               ('night-lighting/village-lights.js', 'VILLAGE_LIGHTING_ZONES'),
+                               ('night-lighting/engine.js', 'window.lightingPilot')]:
               url = urljoin(root, path)
               for attempt in range(8):
                   try:
